@@ -298,6 +298,34 @@ create table if not exists public.impressoras_rateio (
 create index if not exists impressoras_rateio_competencia_idx on public.impressoras_rateio (competencia);
 
 -- ---------------------------------------------------------------------------
+-- INVENTÁRIO > TELEVISORES
+-- Levantamento de TVs por hotel e quarto (marca, modelo, MAC, Smart TV, aplicativo,
+-- Smart View e box). Uma linha por TV. chave_origem evita duplicar ao importar de novo
+-- (ex.: 'TV:WNATAL:106'; um 2º aparelho no mesmo quarto recebe ':2').
+-- ---------------------------------------------------------------------------
+create table if not exists public.televisores (
+  id uuid primary key default gen_random_uuid(),
+  unidade text,
+  quarto text,
+  marca text,
+  modelo text,
+  mac text,
+  smart_tv text,
+  aplicativo text,
+  smart_view text,
+  box text,
+  marca_box text,
+  modelo_box text,
+  observacao text,
+  chave_origem text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists televisores_chave_origem_uq
+  on public.televisores (chave_origem) where chave_origem is not null;
+create index if not exists televisores_unidade_idx on public.televisores (unidade);
+
+-- ---------------------------------------------------------------------------
 -- PERFIS DE ACESSO
 --   admin  — tudo: cadastra, edita, exclui, restaura da lixeira e gerencia usuários
 --   editor — consulta, cadastra e edita; NÃO exclui
@@ -440,7 +468,7 @@ begin
   if r.tabela <> all (array[
     'inventario','estoque','locados','compras','licencas',
     'transporte','impressoras','teamviewer','depreciacao','linhas',
-    'impressoras_competencias','impressoras_mensal','impressoras_rateio'
+    'impressoras_competencias','impressoras_mensal','impressoras_rateio','televisores'
   ]) then
     raise exception 'Tabela inválida: %', r.tabela;
   end if;
@@ -623,7 +651,7 @@ begin
     select unnest(array[
       'inventario','estoque','locados','compras','licencas',
       'transporte','impressoras','teamviewer','depreciacao','linhas',
-      'impressoras_competencias','impressoras_mensal','impressoras_rateio'
+      'impressoras_competencias','impressoras_mensal','impressoras_rateio','televisores'
     ])
   loop
     execute format('drop trigger if exists trg_set_updated_at on public.%I', t);
@@ -676,7 +704,7 @@ begin
   for t in
     select unnest(array[
       'inventario','estoque','locados','compras','licencas',
-      'transporte','impressoras','teamviewer','depreciacao','linhas'
+      'transporte','impressoras','teamviewer','depreciacao','linhas','televisores'
     ])
   loop
     begin
@@ -851,7 +879,7 @@ begin
   for t in
     select unnest(array[
       'inventario','locados','compras','licencas','transporte',
-      'impressoras','teamviewer','depreciacao','linhas','impressoras_mensal','impressoras_rateio'
+      'impressoras','teamviewer','depreciacao','linhas','impressoras_mensal','impressoras_rateio','televisores'
     ])
   loop
     execute format('drop trigger if exists trg_normalizar_unidade on public.%I', t);

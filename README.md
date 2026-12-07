@@ -126,6 +126,7 @@ serve.ps1              servidor local só para testes (não é usado no GitHub P
 | Módulo | O que controla |
 |---|---|
 | Inventário | Equipamentos de TI por unidade (hostname, patrimônio, configuração) |
+| ↳ Televisores | Sub-botão do Inventário: TVs por hotel e quarto (marca, modelo, MAC, Smart TV, aplicativo, Smart View, box) — painel com todos os hotéis e status do levantamento |
 | Estoque | Equipamentos disponíveis, ainda não alocados a uma unidade |
 | Locados | Equipamentos locados a colaboradores (entrega, devolução, valor) |
 | Compras | Solicitações de compra (SCI, OC, status) |

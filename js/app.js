@@ -73,6 +73,7 @@ const ICONS = {
   teamviewer:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="1.5"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="16" x2="12" y2="20"/><path d="M9.5 7.5l4 2.7-1.6.6 1.6 2.4-1.1.7-1.6-2.4-1.3 1.3z" fill="currentColor" stroke="none"/></svg>',
   depreciacao:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5v14h16"/><polyline points="6,8 10,13 13,10 19,17"/><polyline points="14,17 19,17 19,12"/></svg>',
   linhas:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.6 10.8c1.8 3.6 4.6 6.4 8.2 8.2l2.4-2.4a1.2 1.2 0 0 1 1.3-.3c1.3.4 2.7.6 4.2.6a1.3 1.3 0 0 1 1.3 1.3V22a1.3 1.3 0 0 1-1.3 1.3C11.6 23.3.7 12.4.7 2.3A1.3 1.3 0 0 1 2 1h3.8A1.3 1.3 0 0 1 7 2.3c0 1.5.2 2.9.6 4.2a1.2 1.2 0 0 1-.3 1.3z"/></svg>',
+  televisores:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="12" rx="1.5"/><polyline points="8,3 12,7 16,3"/></svg>',
   plus:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
   edit:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4-1 11-11-3-3L5 16l-1 4z"/></svg>',
   trash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/></svg>',
@@ -300,8 +301,32 @@ const MODULES = {
       {key:'status', label:'Status', type:'select', options:['Ativa','Suspensa','Cancelada'], badge:true},
     ],
   },
+  televisores:{
+    label:'Televisores', icon:'televisores', collection:'televisores',
+    title:'Inventário de televisores', sub:'Levantamento de TVs por hotel e quarto — marca, modelo, Smart TV e box',
+    unitField:'unidade',
+    searchFields:['quarto','marca','modelo','mac','marca_box','modelo_box','observacao'],
+    columns:['unidade','quarto','marca','modelo','mac','smart_tv','aplicativo','smart_view','box','marca_box','modelo_box'],
+    fields:[
+      {key:'unidade', label:'Hotel', type:'unidade', required:true},
+      {key:'quarto', label:'Quarto', type:'text', required:true, mono:true},
+      {key:'marca', label:'Marca', type:'text'},
+      {key:'modelo', label:'Modelo', type:'text'},
+      {key:'mac', label:'MAC', type:'text', mono:true},
+      {key:'smart_tv', label:'Smart TV', type:'select', options:['Sim','Não']},
+      {key:'aplicativo', label:'Aplicativo', type:'select', options:['Sim','Não']},
+      {key:'smart_view', label:'Smart View', type:'select', options:['Sim','Não']},
+      {key:'box', label:'Box', type:'select', options:['Sim','Não']},
+      {key:'marca_box', label:'Marca do box', type:'text'},
+      {key:'modelo_box', label:'Modelo do box', type:'text'},
+      {key:'observacao', label:'Obs', type:'textarea', full:true},
+    ],
+  },
 };
 const MODULE_ORDER = ['inventario','estoque','locados','compras','licencas','transporte','impressoras','teamviewer','depreciacao','linhas'];
+// Categorias que aparecem como sub-botão de outro módulo no menu lateral.
+const MODULE_PARENT = { televisores:'inventario' };
+const ALL_MODULE_KEYS = MODULE_ORDER.concat(Object.keys(MODULE_PARENT));
 
 // Telas de administração (só aparecem para o perfil "admin").
 const SPECIAL_VIEWS = {
@@ -446,6 +471,11 @@ function renderSidebar(){
     const m = MODULES[key];
     const count = moduleCounts[key] || 0;
     html += '<button class="nav-btn '+(state.moduleKey===key?'active':'')+'" data-mod="'+key+'"><span class="icon">'+ic(m.icon)+'</span><span class="lbl-full">'+esc(m.label)+'</span>'+(count?('<span class="count">'+count+'</span>'):'')+'</button>';
+    // sub-botões (categorias) logo abaixo do módulo pai
+    Object.keys(MODULE_PARENT).filter(c=>MODULE_PARENT[c]===key).forEach(c=>{
+      const cm = MODULES[c], cc = moduleCounts[c] || 0;
+      html += '<button class="nav-btn nav-sub '+(state.moduleKey===c?'active':'')+'" data-mod="'+c+'"><span class="icon">'+ic(cm.icon)+'</span><span class="lbl-full">'+esc(cm.label)+'</span>'+(cc?('<span class="count">'+cc+'</span>'):'')+'</button>';
+    });
   });
   if(isAdmin()){
     html += '<div class="nav-section-label">Administração</div>';
@@ -698,6 +728,31 @@ function renderInvestmentPanel(){
     '</div>';
 }
 
+// Televisores: uma linha por hotel (todos os hotéis, inclusive os ainda sem levantamento).
+// Clicar na linha filtra a tabela pelo hotel.
+function renderTelevisoresPanel(){
+  const marca = r=> String(r.marca||'').trim().toUpperCase();
+  const sim = v=> String(v||'').trim().toLowerCase()==='sim';
+  const by = {};
+  state.rows.forEach(r=>{ const k = r.unidade || '—'; (by[k] = by[k] || []).push(r); });
+  const codes = UNITS.map(u=>u.code).concat(Object.keys(by).filter(k=>!UNITS.some(u=>u.code===k)));
+  const tot = {n:0, lg:0, sam:0, tcl:0, out:0, smart:0, box:0};
+  const body = codes.map(c=>{
+    const l = by[c] || [];
+    const lg = l.filter(r=>marca(r)==='LG').length, sam = l.filter(r=>marca(r)==='SAMSUNG').length, tcl = l.filter(r=>marca(r)==='TCL').length;
+    const out = l.length - lg - sam - tcl, smart = l.filter(r=>sim(r.smart_tv)).length, box = l.filter(r=>sim(r.box)).length;
+    tot.n += l.length; tot.lg += lg; tot.sam += sam; tot.tcl += tcl; tot.out += out; tot.smart += smart; tot.box += box;
+    const z = v=> v ? v : '<span class="empty-note" style="padding:0">—</span>';
+    return '<tr class="tv-hrow '+(state.unidadeFilter===c?'sel':'')+'" data-unit="'+esc(c)+'" style="cursor:pointer"><td><b>'+esc(unitLabel(c))+'</b></td>'+
+      '<td class="num-cell">'+(l.length ? '<b>'+l.length+'</b>' : '—')+'</td><td class="num-cell">'+z(lg)+'</td><td class="num-cell">'+z(sam)+'</td><td class="num-cell">'+z(tcl)+'</td><td class="num-cell">'+z(out)+'</td><td class="num-cell">'+z(smart)+'</td><td class="num-cell">'+z(box)+'</td>'+
+      '<td>'+(l.length ? '<span class="badge ok">Levantado</span>' : '<span class="badge neutral">Pendente</span>')+'</td></tr>';
+  }).join('');
+  const feitos = codes.filter(c=>(by[c]||[]).length).length;
+  return '<div class="panel"><h2>Televisores por hotel</h2><div class="panel-sub">'+tot.n+' TV'+(tot.n===1?'':'s')+' · '+feitos+' de '+codes.length+' hotéis levantados · clique em um hotel para filtrar a lista</div>'+
+    '<div class="table-scroll"><table class="imp-mini"><thead><tr><th>Hotel</th><th class="num-cell">TVs</th><th class="num-cell">LG</th><th class="num-cell">Samsung</th><th class="num-cell">TCL</th><th class="num-cell">Outras</th><th class="num-cell">Smart TV</th><th class="num-cell">Com box</th><th>Levantamento</th></tr></thead><tbody>'+body+'</tbody>'+
+    '<tfoot><tr><td><b>Total</b></td><td class="num-cell"><b>'+tot.n+'</b></td><td class="num-cell">'+tot.lg+'</td><td class="num-cell">'+tot.sam+'</td><td class="num-cell">'+tot.tcl+'</td><td class="num-cell">'+tot.out+'</td><td class="num-cell">'+tot.smart+'</td><td class="num-cell">'+tot.box+'</td><td></td></tr></tfoot></table></div></div>';
+}
+
 const MONTH_NAMES_PT = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
 function renderComprasSummaryPanel(){
   // Respeita os filtros de unidade e de item (não a busca livre), para sempre
@@ -750,6 +805,7 @@ function renderModuleTable(key){
   let html = '';
   if(mod.collection==='depreciacao') html = renderInvestmentPanel();
   else if(mod.collection==='compras') html = renderComprasSummaryPanel();
+  else if(mod.collection==='televisores') html = renderTelevisoresPanel();
   else if(mod.collection==='impressoras' && typeof impTabsHtml==='function') html = impTabsHtml();
   html += '<div class="table-wrap">';
   if(rows.length === 0){
@@ -773,6 +829,12 @@ function renderModuleTable(key){
   html += '</div>';
   content.innerHTML = html;
   if(mod.collection==='impressoras' && typeof impWireTabs==='function') impWireTabs();
+  content.querySelectorAll('.tv-hrow').forEach(tr=> tr.addEventListener('click', ()=>{
+    const u = tr.dataset.unit;
+    state.unidadeFilter = (state.unidadeFilter===u) ? '' : u;   // clicar de novo limpa o filtro
+    const sel = document.getElementById('unidadeFilterSel'); if(sel) sel.value = state.unidadeFilter;
+    renderModuleTable(key);
+  }));
 
   content.querySelectorAll('.edit-btn').forEach(b=> b.addEventListener('click', ()=>{
     const row = state.rows.find(r=>r.id===b.dataset.id);
@@ -916,7 +978,7 @@ function toast(msg, isErr){
 
 /* -------------------------- Dashboard -------------------------- */
 async function loadDashboard(){
-  const cols = ['inventario','estoque','locados','compras','licencas','transporte','impressoras','teamviewer','depreciacao','linhas'];
+  const cols = ['inventario','estoque','locados','compras','licencas','transporte','impressoras','teamviewer','depreciacao','linhas','televisores'];
   const results = {};
   await Promise.all(cols.map(async c=>{
     const { data, error } = await supabaseClient.from(c).select('*');
@@ -924,7 +986,7 @@ async function loadDashboard(){
     results[c] = data || [];
   }));
   cols.forEach(c=>{
-    const key = MODULE_ORDER.find(k=>MODULES[k].collection===c);
+    const key = ALL_MODULE_KEYS.find(k=>MODULES[k].collection===c);
     if(key) moduleCounts[key] = results[c].length;
   });
   updateNavCounts();
@@ -1112,7 +1174,7 @@ function renderAtividades(){
     '<select id="atAcao" class="field-select"><option value="">Todas as ações</option>'+
       Object.keys(ACAO_LABEL).map(k=> '<option value="'+k+'" '+(atFiltro.acao===k?'selected':'')+'>'+ACAO_LABEL[k]+'</option>').join('')+'</select>'+
     '<select id="atTabela" class="field-select"><option value="">Todos os módulos</option>'+
-      MODULE_ORDER.map(k=> '<option value="'+k+'" '+(atFiltro.tabela===k?'selected':'')+'>'+esc(MODULES[k].label)+'</option>').join('')+'</select>'+
+      ALL_MODULE_KEYS.map(k=> '<option value="'+k+'" '+(atFiltro.tabela===k?'selected':'')+'>'+esc(MODULES[k].label)+'</option>').join('')+'</select>'+
     '<input id="atUsuario" type="text" class="field-select" placeholder="Filtrar por e-mail…" value="'+esc(atFiltro.usuario)+'"/>'+
     '</div><div id="atTable"></div>';
   document.getElementById('atAcao').addEventListener('change', e=>{ atFiltro.acao = e.target.value; carregarAtividades(true); });
@@ -1198,7 +1260,7 @@ async function renderLixeira(){
   const rows = lixeiraFiltro ? all.filter(r=> r.tabela===lixeiraFiltro) : all;
 
   let html = '<div class="lixeira-bar"><select id="lixeiraFiltroSel" class="field-select"><option value="">Todos os módulos</option>'+
-    MODULE_ORDER.map(k=> '<option value="'+k+'" '+(lixeiraFiltro===k?'selected':'')+'>'+esc(MODULES[k].label)+'</option>').join('')+
+    ALL_MODULE_KEYS.map(k=> '<option value="'+k+'" '+(lixeiraFiltro===k?'selected':'')+'>'+esc(MODULES[k].label)+'</option>').join('')+
     '</select><span class="result-count" style="padding:0;">'+rows.length+' item'+(rows.length===1?'':'ns')+' na lixeira</span></div>';
   html += '<div class="table-wrap">';
   if(rows.length===0){
