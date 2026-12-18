@@ -325,8 +325,22 @@ const MODULES = {
 };
 const MODULE_ORDER = ['inventario','estoque','locados','compras','licencas','transporte','impressoras','teamviewer','depreciacao','linhas'];
 // Categorias que aparecem como sub-botão de outro módulo no menu lateral.
-const MODULE_PARENT = { televisores:'inventario' };
-const ALL_MODULE_KEYS = MODULE_ORDER.concat(Object.keys(MODULE_PARENT));
+const MODULE_PARENT = { maquinas:'inventario', televisores:'inventario' };
+
+// Inventário > Máquinas: o inventário de equipamentos (mesma tabela "inventario") passa a viver
+// neste sub-botão. O botão Inventário é só o título do grupo e não tem tela própria.
+MODULES.maquinas = Object.assign({}, MODULES.inventario, {
+  label:'Máquinas', icon:'inventario',
+  title:'Inventário de máquinas', sub:'Equipamentos de TI por unidade — hostname, patrimônio, processador, memória e sistema',
+  searchFields:['patrimonio','hostname','marca','modelo','usuario','numero_serie','cpu'],
+  columns:['patrimonio','hostname','unidade','categoria','marca','modelo','cpu','ram','so','usuario','status'],
+});
+// chaves de módulo para os filtros de Atividades/Lixeira: uma por tabela (Máquinas usa a de Inventário)
+const ALL_MODULE_KEYS = MODULE_ORDER.concat(Object.keys(MODULE_PARENT).filter(k=> !MODULE_ORDER.some(o=>MODULES[o].collection===MODULES[k].collection)));
+// Quem tem sub-botões é só um grupo no menu: abrir o grupo abre o primeiro sub-botão.
+const groupChildren = key => Object.keys(MODULE_PARENT).filter(c=>MODULE_PARENT[c]===key);
+// Contagem do sub-botão Máquinas (= linhas do inventário)
+function updateMaquinasCount(invRows){ moduleCounts.maquinas = invRows.length; }
 
 // Telas de administração (só aparecem para o perfil "admin").
 const SPECIAL_VIEWS = {
@@ -470,9 +484,12 @@ function renderSidebar(){
   MODULE_ORDER.forEach(key=>{
     const m = MODULES[key];
     const count = moduleCounts[key] || 0;
-    html += '<button class="nav-btn '+(state.moduleKey===key?'active':'')+'" data-mod="'+key+'"><span class="icon">'+ic(m.icon)+'</span><span class="lbl-full">'+esc(m.label)+'</span>'+(count?('<span class="count">'+count+'</span>'):'')+'</button>';
+    const filhos = groupChildren(key);
+    // Módulo com sub-botões é só o título do grupo (sem tela e sem contagem própria)
+    const grupoAtivo = filhos.includes(state.moduleKey);
+    html += '<button class="nav-btn '+(filhos.length ? 'nav-group '+(grupoAtivo?'open':'') : (state.moduleKey===key?'active':''))+'" data-mod="'+key+'"><span class="icon">'+ic(m.icon)+'</span><span class="lbl-full">'+esc(m.label)+'</span>'+(!filhos.length && count?('<span class="count">'+count+'</span>'):'')+'</button>';
     // sub-botões (categorias) logo abaixo do módulo pai
-    Object.keys(MODULE_PARENT).filter(c=>MODULE_PARENT[c]===key).forEach(c=>{
+    filhos.forEach(c=>{
       const cm = MODULES[c], cc = moduleCounts[c] || 0;
       html += '<button class="nav-btn nav-sub '+(state.moduleKey===c?'active':'')+'" data-mod="'+c+'"><span class="icon">'+ic(cm.icon)+'</span><span class="lbl-full">'+esc(cm.label)+'</span>'+(cc?('<span class="count">'+cc+'</span>'):'')+'</button>';
     });
@@ -497,6 +514,7 @@ function renderSidebar(){
 }
 
 function switchModule(key){
+  if(groupChildren(key).length) key = groupChildren(key)[0];   // título de grupo (Inventário) -> primeiro sub-botão
   state.moduleKey = key;
   state.search = '';
   state.itemFilter = '';
@@ -519,6 +537,7 @@ function subscribeModule(key){
   state.unsub = Store.subscribe(mod.collection, (rows)=>{
     state.rows = rows;
     moduleCounts[key] = rows.length;
+    if(mod.collection==='inventario'){ moduleCounts.inventario = rows.length; updateMaquinasCount(rows); }
     if(mod.collection==='compras') refreshItemFilterSelect();
     if(mod.collection==='linhas') refreshLinhasFilters();
     renderModuleTable(key);
@@ -528,7 +547,7 @@ function subscribeModule(key){
 function updateNavCounts(){
   document.querySelectorAll('.nav-btn').forEach(btn=>{
     const k = btn.dataset.mod;
-    if(k==='dashboard') return;
+    if(k==='dashboard' || btn.classList.contains('nav-group')) return;
     const c = moduleCounts[k];
     let countEl = btn.querySelector('.count');
     if(c){
@@ -753,6 +772,33 @@ function renderTelevisoresPanel(){
     '<tfoot><tr><td><b>Total</b></td><td class="num-cell"><b>'+tot.n+'</b></td><td class="num-cell">'+tot.lg+'</td><td class="num-cell">'+tot.sam+'</td><td class="num-cell">'+tot.tcl+'</td><td class="num-cell">'+tot.out+'</td><td class="num-cell">'+tot.smart+'</td><td class="num-cell">'+tot.box+'</td><td></td></tr></tfoot></table></div></div>';
 }
 
+// Máquinas: uma linha por hotel, com a divisão por tipo e por situação. Clicar filtra a lista.
+function renderMaquinasPanel(){
+  const cat = r=> unitNorm(r.categoria);
+  const st = r=> String(r.status||'').trim().toLowerCase();
+  const by = {};
+  state.rows.forEach(r=>{ const k = r.unidade || '—'; (by[k] = by[k] || []).push(r); });
+  const codes = UNITS.map(u=>u.code).concat(Object.keys(by).filter(k=>!UNITS.some(u=>u.code===k)));
+  const tot = {n:0, dt:0, nb:0, aio:0, mon:0, out:0, uso:0, est:0, man:0};
+  const z = v=> v ? v : '<span class="empty-note" style="padding:0">—</span>';
+  const body = codes.map(c=>{
+    const l = by[c] || [];
+    const dt = l.filter(r=>['desktop','mini pc','mini desktop','computador','workstation'].includes(cat(r))).length;
+    const nb = l.filter(r=>['notebook','laptop'].includes(cat(r))).length;
+    const aio = l.filter(r=>['all in one','aio'].includes(cat(r))).length;
+    const mon = l.filter(r=>cat(r)==='monitor').length;
+    const out = l.length - dt - nb - aio - mon;
+    const uso = l.filter(r=>st(r)==='em uso').length, est = l.filter(r=>st(r)==='em estoque').length, man = l.filter(r=>st(r).startsWith('manuten')).length;
+    tot.n += l.length; tot.dt += dt; tot.nb += nb; tot.aio += aio; tot.mon += mon; tot.out += out; tot.uso += uso; tot.est += est; tot.man += man;
+    return '<tr class="tv-hrow '+(state.unidadeFilter===c?'sel':'')+'" data-unit="'+esc(c)+'" style="cursor:pointer"><td><b>'+esc(unitLabel(c))+'</b></td>'+
+      '<td class="num-cell">'+(l.length ? '<b>'+l.length+'</b>' : '—')+'</td><td class="num-cell">'+z(dt)+'</td><td class="num-cell">'+z(nb)+'</td><td class="num-cell">'+z(aio)+'</td><td class="num-cell">'+z(mon)+'</td><td class="num-cell">'+z(out)+'</td>'+
+      '<td class="num-cell">'+z(uso)+'</td><td class="num-cell">'+z(est)+'</td><td class="num-cell">'+z(man)+'</td></tr>';
+  }).join('');
+  return '<div class="panel"><h2>Equipamentos por hotel</h2><div class="panel-sub">'+tot.n+' item'+(tot.n===1?'':'ns')+' no inventário · clique em um hotel para filtrar a lista</div>'+
+    '<div class="table-scroll"><table class="imp-mini"><thead><tr><th>Hotel</th><th class="num-cell">Total</th><th class="num-cell">Desktop</th><th class="num-cell">Notebook</th><th class="num-cell">All-in-One</th><th class="num-cell">Monitor</th><th class="num-cell">Outros</th><th class="num-cell">Em uso</th><th class="num-cell">Em estoque</th><th class="num-cell">Manutenção</th></tr></thead><tbody>'+body+'</tbody>'+
+    '<tfoot><tr><td><b>Total</b></td><td class="num-cell"><b>'+tot.n+'</b></td><td class="num-cell">'+tot.dt+'</td><td class="num-cell">'+tot.nb+'</td><td class="num-cell">'+tot.aio+'</td><td class="num-cell">'+tot.mon+'</td><td class="num-cell">'+tot.out+'</td><td class="num-cell">'+tot.uso+'</td><td class="num-cell">'+tot.est+'</td><td class="num-cell">'+tot.man+'</td></tr></tfoot></table></div></div>';
+}
+
 const MONTH_NAMES_PT = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
 function renderComprasSummaryPanel(){
   // Respeita os filtros de unidade e de item (não a busca livre), para sempre
@@ -806,6 +852,7 @@ function renderModuleTable(key){
   if(mod.collection==='depreciacao') html = renderInvestmentPanel();
   else if(mod.collection==='compras') html = renderComprasSummaryPanel();
   else if(mod.collection==='televisores') html = renderTelevisoresPanel();
+  else if(key==='maquinas') html = renderMaquinasPanel();
   else if(mod.collection==='impressoras' && typeof impTabsHtml==='function') html = impTabsHtml();
   html += '<div class="table-wrap">';
   if(rows.length === 0){
@@ -989,6 +1036,7 @@ async function loadDashboard(){
     const key = ALL_MODULE_KEYS.find(k=>MODULES[k].collection===c);
     if(key) moduleCounts[key] = results[c].length;
   });
+  if(results.inventario) updateMaquinasCount(results.inventario);
   updateNavCounts();
   return results;
 }
