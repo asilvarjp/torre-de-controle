@@ -485,9 +485,9 @@ function renderSidebar(){
     const m = MODULES[key];
     const count = moduleCounts[key] || 0;
     const filhos = groupChildren(key);
-    // Módulo com sub-botões é só o título do grupo (sem tela e sem contagem própria)
+    // Módulo com sub-botões é um grupo: abre o painel-resumo dos sub-botões (sem contagem própria)
     const grupoAtivo = filhos.includes(state.moduleKey);
-    html += '<button class="nav-btn '+(filhos.length ? 'nav-group '+(grupoAtivo?'open':'') : (state.moduleKey===key?'active':''))+'" data-mod="'+key+'"><span class="icon">'+ic(m.icon)+'</span><span class="lbl-full">'+esc(m.label)+'</span>'+(!filhos.length && count?('<span class="count">'+count+'</span>'):'')+'</button>';
+    html += '<button class="nav-btn '+(filhos.length ? 'nav-group '+(state.moduleKey===key?'active':(grupoAtivo?'open':'')) : (state.moduleKey===key?'active':''))+'" data-mod="'+key+'"><span class="icon">'+ic(m.icon)+'</span><span class="lbl-full">'+esc(m.label)+'</span>'+(!filhos.length && count?('<span class="count">'+count+'</span>'):'')+'</button>';
     // sub-botões (categorias) logo abaixo do módulo pai
     filhos.forEach(c=>{
       const cm = MODULES[c], cc = moduleCounts[c] || 0;
@@ -514,7 +514,6 @@ function renderSidebar(){
 }
 
 function switchModule(key){
-  if(groupChildren(key).length) key = groupChildren(key)[0];   // título de grupo (Inventário) -> primeiro sub-botão
   state.moduleKey = key;
   state.search = '';
   state.itemFilter = '';
@@ -524,6 +523,7 @@ function switchModule(key){
   renderSidebar();
   renderTopbar();
   if(key === 'dashboard'){ renderDashboard(); }
+  else if(GROUP_VIEWS[key]){ renderInventarioDashboard(); }
   else if(key === 'usuarios'){ renderUsuarios(); }
   else if(key === 'atividades'){ renderAtividades(); }
   else if(key === 'lixeira'){ renderLixeira(); }
@@ -559,7 +559,7 @@ function updateNavCounts(){
 
 /* -------------------------- Topbar -------------------------- */
 function renderTopbar(){
-  const special = SPECIAL_VIEWS[state.moduleKey];
+  const special = SPECIAL_VIEWS[state.moduleKey] || GROUP_VIEWS[state.moduleKey];
   const mod = (state.moduleKey==='dashboard' || special) ? null : MODULES[state.moduleKey];
   const head = special || mod;
   document.getElementById('topbarIcon').innerHTML = ic(head?head.icon:'dashboard');
@@ -1095,6 +1095,102 @@ function renderDashboard(){
       ? alerts.slice(0,8).map(a=>'<div class="alert-item"><span class="icon">'+ic('alert')+'</span><span>'+a+'</span></div>').join('')
       : '<div class="empty-note">Nenhum ponto de atenção no momento.</div>';
   });
+}
+
+/* -------------------------- Inventário: painel do grupo (Máquinas + Televisores) -------------------------- */
+const GROUP_VIEWS = {
+  inventario:{icon:'inventario', title:'Inventário', sub:'Resumo das máquinas e dos televisores de todos os hotéis'},
+};
+
+function invBars(items, opts){
+  opts = opts || {};
+  if(!items.length) return '<div class="empty-note">'+esc(opts.empty||'Sem dados.')+'</div>';
+  const max = Math.max(1, ...items.map(i=>i.v));
+  return items.map(i=>'<div class="bar-row"><div class="bl" title="'+esc(i.label)+'">'+esc(i.label)+'</div><div class="bar-track"><div class="bar-fill" style="width:'+Math.round(i.v/max*100)+'%"></div></div><div class="bv mono">'+i.v+(i.of?' <span class="empty-note" style="padding:0">/ '+i.of+'</span>':'')+'</div></div>').join('');
+}
+function invCount(rows, fn){
+  const m = new Map();
+  rows.forEach(r=>{ const raw = String(fn(r)||'').trim(); const k = raw.toLowerCase(); const e = m.get(k) || {label: raw || '(não informado)', v:0}; e.v++; m.set(k, e); });
+  return Array.from(m.values()).sort((a,b)=> b.v - a.v);
+}
+function invTop(list, n){
+  if(list.length <= n) return list;
+  const rest = list.slice(n).reduce((s,i)=>s+i.v, 0);
+  return list.slice(0, n).concat([{label:'Outros ('+(list.length-n)+')', v:rest}]);
+}
+function invKpi(icon, num, lbl, sub){
+  return '<div class="kpi"><span class="icon">'+ic(icon)+'</span><div class="num mono">'+num+'</div><div class="lbl">'+esc(lbl)+'</div>'+(sub?'<div class="kpi-sub">'+sub+'</div>':'')+'</div>';
+}
+
+async function renderInventarioDashboard(){
+  const content = document.getElementById('content');
+  content.innerHTML = '<div class="table-wrap"><div class="table-empty">Carregando…</div></div>';
+  const get = async c=>{ const { data, error } = await supabaseClient.from(c).select('*'); if(error){ console.error(error); return null; } return data || []; };
+  const [inv, tvs] = await Promise.all([get('inventario'), get('televisores')]);
+  if(state.moduleKey !== 'inventario') return;   // a pessoa já trocou de tela
+  if(inv) { moduleCounts.inventario = inv.length; updateMaquinasCount(inv); }
+  if(tvs) moduleCounts.televisores = tvs.length;
+  updateNavCounts(); renderSidebar();
+  const maq = inv || [], tv = tvs || [];
+  const falhaTv = tvs === null;
+  const st = r=> String(r.status||'').trim().toLowerCase();
+  const sim = v=> String(v||'').trim().toLowerCase()==='sim';
+  const vazio = v=> !String(v||'').trim();
+
+  /* ---- Máquinas ---- */
+  const emUso = maq.filter(r=>st(r)==='em uso').length, estoque = maq.filter(r=>st(r)==='em estoque').length;
+  const manut = maq.filter(r=>st(r).startsWith('manuten')).length, baixados = maq.filter(r=>st(r)==='baixado').length;
+  const porHotelM = UNITS.map(u=>({label:u.label, v:maq.filter(r=>r.unidade===u.code).length}));
+  const semHotel = maq.filter(r=> !UNITS.some(u=>u.code===r.unidade)).length;
+  if(semHotel) porHotelM.push({label:'(sem hotel)', v:semHotel});
+  const aten = [
+    ['Sem hostname', maq.filter(r=>vazio(r.hostname)).length],
+    ['Sem patrimônio', maq.filter(r=>vazio(r.patrimonio)).length],
+    ['Sem sistema operacional', maq.filter(r=>vazio(r.so)).length],
+    ['Sem processador', maq.filter(r=>vazio(r.cpu)).length],
+    ['Em uso sem usuário', maq.filter(r=>st(r)==='em uso' && vazio(r.usuario)).length],
+    ['Sem licença Office', maq.filter(r=>vazio(r.office)).length],
+  ];
+  let html = '<div class="dash-sec"><h3>Máquinas</h3><button class="btn dash-go" data-go="maquinas">Abrir Máquinas →</button></div>'+
+    '<div class="kpi-grid">'+
+      invKpi('inventario', maq.length, 'Equipamentos no inventário', '')+
+      invKpi('check', emUso, 'Em uso', maq.length ? Math.round(emUso/maq.length*100)+'% do total' : '')+
+      invKpi('estoque', estoque, 'Em estoque', '')+
+      invKpi('alert', manut + baixados, 'Manutenção / baixados', manut+' em manutenção · '+baixados+' baixados')+
+    '</div>'+
+    '<div class="dash-grid">'+
+      '<div class="panel"><h2>Máquinas por hotel</h2><div class="panel-sub">Equipamentos cadastrados</div>'+(maq.length ? invBars(porHotelM) : '<div class="empty-note">Nenhum equipamento cadastrado ainda.</div>')+'</div>'+
+      '<div class="panel"><h2>Por categoria</h2><div class="panel-sub">Tipo de equipamento</div>'+invBars(invTop(invCount(maq, r=>r.categoria), 7), {empty:'Sem dados.'})+'</div>'+
+      '<div class="panel"><h2>Por situação</h2><div class="panel-sub">Status do cadastro</div>'+invBars(invCount(maq, r=>r.status), {empty:'Sem dados.'})+'</div>'+
+      '<div class="panel"><h2>Sistema operacional</h2><div class="panel-sub">Versões em uso</div>'+invBars(invTop(invCount(maq, r=>r.so), 6), {empty:'Sem dados.'})+'</div>'+
+      '<div class="panel"><h2>Cadastros a completar</h2><div class="panel-sub">Equipamentos com campo vazio</div>'+
+        (maq.length ? aten.map(a=>'<div class="bar-row"><div class="bl">'+esc(a[0])+'</div><div class="bar-track"><div class="bar-fill" style="width:'+Math.round(a[1]/maq.length*100)+'%"></div></div><div class="bv mono">'+a[1]+'</div></div>').join('') : '<div class="empty-note">Sem dados.</div>')+'</div>'+
+    '</div>';
+
+  /* ---- Televisores ---- */
+  html += '<div class="dash-sec"><h3>Televisores</h3><button class="btn dash-go" data-go="televisores">Abrir Televisores →</button></div>';
+  if(falhaTv){
+    html += '<div class="panel"><div class="auth-error" style="margin:0">Não foi possível carregar os televisores. Rode o <code>schema.sql</code> atualizado no SQL Editor do Supabase e recarregue.</div></div>';
+  } else {
+    const porHotelT = UNITS.map(u=>({label:u.label, v:tv.filter(r=>r.unidade===u.code).length}));
+    const levantados = porHotelT.filter(x=>x.v>0).length;
+    const marca = r=>{ const m = String(r.marca||'').trim().toUpperCase(); return ['LG','SAMSUNG','TCL'].includes(m) ? m : (m ? 'OUTRAS' : ''); };
+    const recursos = [['Smart TV','smart_tv'],['Aplicativo','aplicativo'],['Smart View','smart_view'],['Com box','box']].map(x=>({label:x[0], v:tv.filter(r=>sim(r[x[1]])).length, of:tv.length}));
+    html += '<div class="kpi-grid">'+
+        invKpi('televisores', tv.length, 'Televisores levantados', '')+
+        invKpi('check', levantados+' de '+UNITS.length, 'Hotéis levantados', (UNITS.length-levantados)+' pendente'+(UNITS.length-levantados===1?'':'s'))+
+        invKpi('inventario', recursos[0].v, 'Com Smart TV', tv.length ? Math.round(recursos[0].v/tv.length*100)+'% das TVs' : '')+
+        invKpi('estoque', recursos[3].v, 'Com box', '')+
+      '</div>'+
+      '<div class="dash-grid">'+
+        '<div class="panel"><h2>Televisores por hotel</h2><div class="panel-sub">Hotéis sem barra ainda estão pendentes de levantamento</div>'+invBars(porHotelT)+'</div>'+
+        '<div class="panel"><h2>Por marca</h2><div class="panel-sub">Parque de TVs</div>'+invBars(invCount(tv, marca), {empty:'Nenhuma TV cadastrada ainda.'})+'</div>'+
+        '<div class="panel"><h2>Modelos mais comuns</h2><div class="panel-sub">Top 6 do parque</div>'+invBars(invTop(invCount(tv, r=> (String(r.marca||'').trim()+' '+String(r.modelo||'').trim()).trim()), 6), {empty:'Nenhuma TV cadastrada ainda.'})+'</div>'+
+        '<div class="panel"><h2>Recursos</h2><div class="panel-sub">Quantas TVs têm cada recurso</div>'+(tv.length ? invBars(recursos) : '<div class="empty-note">Nenhuma TV cadastrada ainda.</div>')+'</div>'+
+      '</div>';
+  }
+  content.innerHTML = html;
+  content.querySelectorAll('.dash-go').forEach(b=> b.addEventListener('click', ()=> switchModule(b.dataset.go)));
 }
 
 /* -------------------------- Administração: usuários -------------------------- */
