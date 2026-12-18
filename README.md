@@ -129,6 +129,7 @@ serve.ps1              servidor local só para testes (não é usado no GitHub P
 | ↳ Máquinas | Equipamentos de TI por unidade (hostname, patrimônio, configuração) — painel por hotel, filtros e cadastro |
 | ↳ Televisores | Sub-botão do Inventário: TVs por hotel e quarto (marca, modelo, MAC, Smart TV, aplicativo, Smart View, box) — painel com todos os hotéis e status do levantamento |
 | Estoque | Equipamentos disponíveis, ainda não alocados a uma unidade |
+| ↳ Descarte | Sub-botão do Estoque: equipamentos baixados/descartados — motivo, destinação, data e documento (termo, laudo ou NF), com resumo por motivo e destinação |
 | Locados | Equipamentos locados a colaboradores (entrega, devolução, valor) |
 | Compras | Solicitações de compra (SCI, OC, status) |
 | Licenças | Office, Sistema Operacional, Adobe e outras licenças |

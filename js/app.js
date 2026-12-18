@@ -74,6 +74,7 @@ const ICONS = {
   depreciacao:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5v14h16"/><polyline points="6,8 10,13 13,10 19,17"/><polyline points="14,17 19,17 19,12"/></svg>',
   linhas:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.6 10.8c1.8 3.6 4.6 6.4 8.2 8.2l2.4-2.4a1.2 1.2 0 0 1 1.3-.3c1.3.4 2.7.6 4.2.6a1.3 1.3 0 0 1 1.3 1.3V22a1.3 1.3 0 0 1-1.3 1.3C11.6 23.3.7 12.4.7 2.3A1.3 1.3 0 0 1 2 1h3.8A1.3 1.3 0 0 1 7 2.3c0 1.5.2 2.9.6 4.2a1.2 1.2 0 0 1-.3 1.3z"/></svg>',
   televisores:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="12" rx="1.5"/><polyline points="8,3 12,7 16,3"/></svg>',
+  descarte:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><line x1="9" y1="14" x2="15" y2="20"/><line x1="15" y1="14" x2="9" y2="20"/></svg>',
   plus:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
   edit:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4-1 11-11-3-3L5 16l-1 4z"/></svg>',
   trash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/></svg>',
@@ -323,9 +324,33 @@ const MODULES = {
     ],
   },
 };
+MODULES.descarte = {
+  label:'Descarte', icon:'descarte', collection:'descartes',
+  title:'Descarte de equipamentos', sub:'Equipamentos baixados e descartados — motivo, destinação e documento de comprovação',
+  unitField:'unidade', statusField:'status',
+  searchFields:['equipamento','patrimonio','numero_serie','marca','modelo','documento','responsavel'],
+  columns:['equipamento','patrimonio','unidade','motivo','destinacao','data_descarte','documento','status'],
+  fields:[
+    {key:'equipamento', label:'Equipamento', type:'text', required:true},
+    {key:'categoria', label:'Categoria', type:'select', options:CATEGORIAS_EQUIP},
+    {key:'marca', label:'Marca', type:'text'},
+    {key:'modelo', label:'Modelo', type:'text'},
+    {key:'patrimonio', label:'Patrimônio', type:'text', mono:true},
+    {key:'numero_serie', label:'Nº de série / Service Tag', type:'text', mono:true},
+    {key:'unidade', label:'Hotel de origem', type:'unidade'},
+    {key:'quantidade', label:'Quantidade', type:'number', default:1},
+    {key:'motivo', label:'Motivo', type:'select', options:['Obsoleto','Defeito sem conserto','Fim da vida útil','Sinistro / perda','Substituído','Outro']},
+    {key:'destinacao', label:'Destinação', type:'select', options:['Reciclagem / logística reversa','Doação','Venda / leilão','Devolução ao fornecedor','Outro']},
+    {key:'data_descarte', label:'Data do descarte', type:'date'},
+    {key:'documento', label:'Documento (termo / laudo / NF)', type:'text', mono:true},
+    {key:'responsavel', label:'Responsável', type:'text'},
+    {key:'status', label:'Status', type:'select', options:['Aguardando descarte','Descartado','Cancelado'], badge:true, default:'Aguardando descarte'},
+    {key:'observacao', label:'Observação', type:'textarea', full:true},
+  ],
+};
 const MODULE_ORDER = ['inventario','estoque','locados','compras','licencas','transporte','impressoras','teamviewer','depreciacao','linhas'];
 // Categorias que aparecem como sub-botão de outro módulo no menu lateral.
-const MODULE_PARENT = { maquinas:'inventario', televisores:'inventario' };
+const MODULE_PARENT = { maquinas:'inventario', televisores:'inventario', descarte:'estoque' };
 
 // Inventário > Máquinas: o inventário de equipamentos (mesma tabela "inventario") passa a viver
 // neste sub-botão. O botão Inventário é só o título do grupo e não tem tela própria.
@@ -373,8 +398,8 @@ function fmtDate(v){
 function statusTone(status){
   const s = (status||'').toLowerCase();
   if(['vencida','vencido','atrasado','extraviado','cancelado','baixado','inativo','inativa','não instalada','nao instalada','alta'].some(x=>s.includes(x))) return 'crit';
-  if(['manutenção','manutencao','reservado','solicitado','aprovado','média','media'].some(x=>s.includes(x))) return 'warn';
-  if(['ativo','ativa','disponível','disponivel','em uso','entregue','postado','em trânsito','em transito','ok','baixa'].some(x=>s.includes(x))) return 'ok';
+  if(['manutenção','manutencao','reservado','aguardando','solicitado','aprovado','média','media'].some(x=>s.includes(x))) return 'warn';
+  if(['ativo','ativa','disponível','disponivel','em uso','entregue','descartado','postado','em trânsito','em transito','ok','baixa'].some(x=>s.includes(x))) return 'ok';
   return 'neutral';
 }
 function esc(v){
@@ -486,8 +511,9 @@ function renderSidebar(){
     const count = moduleCounts[key] || 0;
     const filhos = groupChildren(key);
     // Módulo com sub-botões é um grupo: abre o painel-resumo dos sub-botões (sem contagem própria)
+    const ehGrupo = filhos.length && !!GROUP_VIEWS[key];   // grupo = só tem painel-resumo; senão o módulo mantém a tela e a contagem
     const grupoAtivo = filhos.includes(state.moduleKey);
-    html += '<button class="nav-btn '+(filhos.length ? 'nav-group '+(state.moduleKey===key?'active':(grupoAtivo?'open':'')) : (state.moduleKey===key?'active':''))+'" data-mod="'+key+'"><span class="icon">'+ic(m.icon)+'</span><span class="lbl-full">'+esc(m.label)+'</span>'+(!filhos.length && count?('<span class="count">'+count+'</span>'):'')+'</button>';
+    html += '<button class="nav-btn '+(ehGrupo ? 'nav-group '+(state.moduleKey===key?'active':(grupoAtivo?'open':'')) : (state.moduleKey===key?'active':''))+'" data-mod="'+key+'"><span class="icon">'+ic(m.icon)+'</span><span class="lbl-full">'+esc(m.label)+'</span>'+(!ehGrupo && count?('<span class="count">'+count+'</span>'):'')+'</button>';
     // sub-botões (categorias) logo abaixo do módulo pai
     filhos.forEach(c=>{
       const cm = MODULES[c], cc = moduleCounts[c] || 0;
@@ -772,6 +798,28 @@ function renderTelevisoresPanel(){
     '<tfoot><tr><td><b>Total</b></td><td class="num-cell"><b>'+tot.n+'</b></td><td class="num-cell">'+tot.lg+'</td><td class="num-cell">'+tot.sam+'</td><td class="num-cell">'+tot.tcl+'</td><td class="num-cell">'+tot.out+'</td><td class="num-cell">'+tot.smart+'</td><td class="num-cell">'+tot.box+'</td><td></td></tr></tfoot></table></div></div>';
 }
 
+// Descarte: resumo do que está aguardando e do que já foi descartado, por motivo e destinação.
+// Respeita o filtro de hotel; ignora a busca livre.
+function renderDescartePanel(){
+  const base = state.unidadeFilter ? state.rows.filter(r=>r.unidade===state.unidadeFilter) : state.rows;
+  const st = r=> String(r.status||'').trim().toLowerCase();
+  const qtd = r=> Number(r.quantidade) > 0 ? Number(r.quantidade) : 1;
+  const soma = l=> l.reduce((s,r)=>s+qtd(r), 0);
+  const aguard = base.filter(r=>st(r).startsWith('aguardando')), feitos = base.filter(r=>st(r)==='descartado');
+  const comDoc = feitos.filter(r=>String(r.documento||'').trim()).length;
+  const porMotivo = invCount(base.filter(r=>st(r)!=='cancelado'), r=>r.motivo), porDest = invCount(feitos, r=>r.destinacao);
+  return '<div class="kpi-grid">'+
+      invKpi('descarte', soma(base.filter(r=>st(r)!=='cancelado')), 'Itens no descarte', base.length+' registro'+(base.length===1?'':'s')+(state.unidadeFilter?' neste hotel':''))+
+      invKpi('alert', soma(aguard), 'Aguardando descarte', aguard.length+' registro'+(aguard.length===1?'':'s'))+
+      invKpi('check', soma(feitos), 'Descartados', feitos.length+' registro'+(feitos.length===1?'':'s'))+
+      invKpi('licencas', feitos.length ? comDoc+' de '+feitos.length : '—', 'Descartes com documento', feitos.length && comDoc<feitos.length ? (feitos.length-comDoc)+' sem termo/laudo/NF' : '')+
+    '</div>'+
+    '<div class="dash-grid">'+
+      '<div class="panel"><h2>Por motivo</h2><div class="panel-sub">Exceto cancelados</div>'+invBars(porMotivo, {empty:'Nenhum descarte cadastrado ainda.'})+'</div>'+
+      '<div class="panel"><h2>Por destinação</h2><div class="panel-sub">Só itens já descartados</div>'+invBars(porDest, {empty:'Nenhum item descartado ainda.'})+'</div>'+
+    '</div>';
+}
+
 // Máquinas: uma linha por hotel, com a divisão por tipo e por situação. Clicar filtra a lista.
 function renderMaquinasPanel(){
   const cat = r=> unitNorm(r.categoria);
@@ -853,6 +901,7 @@ function renderModuleTable(key){
   else if(mod.collection==='compras') html = renderComprasSummaryPanel();
   else if(mod.collection==='televisores') html = renderTelevisoresPanel();
   else if(key==='maquinas') html = renderMaquinasPanel();
+  else if(key==='descarte') html = renderDescartePanel();
   else if(mod.collection==='impressoras' && typeof impTabsHtml==='function') html = impTabsHtml();
   html += '<div class="table-wrap">';
   if(rows.length === 0){
@@ -1025,7 +1074,7 @@ function toast(msg, isErr){
 
 /* -------------------------- Dashboard -------------------------- */
 async function loadDashboard(){
-  const cols = ['inventario','estoque','locados','compras','licencas','transporte','impressoras','teamviewer','depreciacao','linhas','televisores'];
+  const cols = ['inventario','estoque','locados','compras','licencas','transporte','impressoras','teamviewer','depreciacao','linhas','televisores','descartes'];
   const results = {};
   await Promise.all(cols.map(async c=>{
     const { data, error } = await supabaseClient.from(c).select('*');
