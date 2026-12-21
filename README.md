@@ -196,6 +196,14 @@ navegador):
 
 - Quem é convidado entra como **Leitor**. Um administrador muda o perfil em
   **Administração → Usuários**.
+- **Acesso por hotel:** em **Administração → Usuários → Editar** (ou ao adicionar o
+  usuário) dá para limitar a pessoa a um ou mais hotéis. Ela só vê e só cadastra
+  registros desses hotéis; filtros, painéis e formulários também mostram só eles.
+  A regra vale no banco (`perfis.unidades` + políticas de cada tabela), então não
+  dá para burlar pelo navegador. Administradores sempre veem tudo. Para quem tem
+  restrição, o **Estoque** central e o módulo **Impressoras** (que trabalha com os
+  totais do contrato de todos os hotéis) ficam indisponíveis. A mudança vale no
+  próximo carregamento do sistema pela pessoa. Exige rodar o `schema.sql` atualizado.
 - Tudo que é excluído (de qualquer módulo, inclusive por SQL) é copiado para a
   **Lixeira** antes de sumir. Em **Administração → Lixeira**, um administrador
   restaura o item no módulo de origem com um clique.

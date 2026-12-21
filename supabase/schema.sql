@@ -391,6 +391,74 @@ create policy "perfis_editar" on public.perfis
   using (public.meu_papel() = 'admin')
   with check (public.meu_papel() = 'admin');
 
+-- ---------------------------------------------------------------------------
+-- ACESSO POR HOTEL
+-- perfis.unidades guarda os códigos dos hotéis que a pessoa pode ver
+-- (ex.: {WNATAL} ou {WNATAL,WFOZ}). Vazio/nulo = todos os hotéis. Administradores
+-- sempre veem tudo (a lista é ignorada para eles). A regra vale no banco: as
+-- políticas de cada tabela abaixo usam estas funções, então não dá para burlar
+-- pelo navegador. Quem tem restrição só enxerga e só grava registros dos seus
+-- hotéis; tabelas sem hotel (estoque central e os totais do contrato de
+-- impressão) ficam visíveis apenas para quem acessa todos os hotéis.
+-- ---------------------------------------------------------------------------
+alter table public.perfis add column if not exists unidades text[];
+
+-- true = sem restrição de hotel (admin, ou lista vazia)
+create or replace function public.acesso_todos_hoteis()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(
+    (select papel = 'admin' or unidades is null or cardinality(unidades) = 0
+       from public.perfis where id = auth.uid()),
+    true
+  );
+$$;
+
+create or replace function public.pode_ver_unidade(u text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(
+    (select case
+              when papel = 'admin' or unidades is null or cardinality(unidades) = 0 then true
+              else coalesce(u = any(unidades), false)
+            end
+       from public.perfis where id = auth.uid()),
+    true
+  );
+$$;
+
+-- Transporte: vale o hotel do registro OU o hotel de origem/destino (nomes
+-- canônicos). plpgsql de propósito: só resolve unidade_codigo na hora de usar.
+create or replace function public.pode_ver_transporte(u text, origem text, destino text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+begin
+  if public.acesso_todos_hoteis() then return true; end if;
+  return public.pode_ver_unidade(u)
+      or public.pode_ver_unidade(public.unidade_codigo(origem, true))
+      or public.pode_ver_unidade(public.unidade_codigo(destino, true));
+end;
+$$;
+
+revoke all on function public.acesso_todos_hoteis() from public, anon;
+revoke all on function public.pode_ver_unidade(text) from public, anon;
+revoke all on function public.pode_ver_transporte(text, text, text) from public, anon;
+grant execute on function public.acesso_todos_hoteis() to authenticated;
+grant execute on function public.pode_ver_unidade(text) to authenticated;
+grant execute on function public.pode_ver_transporte(text, text, text) to authenticated;
+
 -- E-mails convidados pelo botão "Adicionar usuário" do sistema (função
 -- convidar-usuario). Serve para duas coisas: liberar e-mails de fora do domínio
 -- (prestadores) e já definir o perfil da pessoa. Sem políticas de propósito:
@@ -665,7 +733,7 @@ grant execute on function public.limpar_auditoria(integer) to authenticated;
 -- ---------------------------------------------------------------------------
 -- Trigger de updated_at + lixeira + Row Level Security por perfil, aplicados
 -- igualmente a todas as tabelas de módulos:
---   ler      — qualquer usuário logado
+--   ler      — qualquer usuário logado (só dos seus hotéis, se tiver restrição)
 --   cadastrar/editar — admin e editor
 --   excluir  — somente admin (e o item vai para a lixeira)
 -- Como o cadastro público fica desativado (ver README, passo 3), só a equipe
@@ -674,6 +742,7 @@ grant execute on function public.limpar_auditoria(integer) to authenticated;
 do $$
 declare
   t text;
+  v_hotel text;
 begin
   for t in
     select unnest(array[
@@ -702,17 +771,25 @@ begin
     -- política antiga (todo mundo fazia tudo) sai de cena
     execute format('drop policy if exists "authenticated_full_access" on public.%I', t);
 
+    -- quem pode ver/gravar o quê, por hotel (ver "ACESSO POR HOTEL" acima)
+    v_hotel := case
+      when t in ('estoque','impressoras_competencias') then 'public.acesso_todos_hoteis()'
+      when t = 'transporte' then 'public.pode_ver_transporte(unidade, origem, destino)'
+      else 'public.pode_ver_unidade(unidade)'
+    end;
+
     execute format('drop policy if exists "ler_todos" on public.%I', t);
+    execute format('drop policy if exists "ler_por_hotel" on public.%I', t);
     execute format(
-      'create policy "ler_todos" on public.%I for select to authenticated using (true)', t
+      'create policy "ler_por_hotel" on public.%I for select to authenticated using (%s)', t, v_hotel
     );
     execute format('drop policy if exists "cadastrar_editor" on public.%I', t);
     execute format(
-      'create policy "cadastrar_editor" on public.%I for insert to authenticated with check (public.meu_papel() in (''admin'',''editor''))', t
+      'create policy "cadastrar_editor" on public.%I for insert to authenticated with check (public.meu_papel() in (''admin'',''editor'') and %s)', t, v_hotel
     );
     execute format('drop policy if exists "editar_editor" on public.%I', t);
     execute format(
-      'create policy "editar_editor" on public.%I for update to authenticated using (public.meu_papel() in (''admin'',''editor'')) with check (public.meu_papel() in (''admin'',''editor''))', t
+      'create policy "editar_editor" on public.%I for update to authenticated using (public.meu_papel() in (''admin'',''editor'') and %s) with check (public.meu_papel() in (''admin'',''editor'') and %s)', t, v_hotel, v_hotel
     );
     execute format('drop policy if exists "excluir_admin" on public.%I', t);
     execute format(

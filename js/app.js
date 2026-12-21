@@ -420,17 +420,31 @@ const canWrite  = ()=> currentRole==='admin' || currentRole==='editor';
 const canDelete = ()=> currentRole==='admin';
 const isAdmin   = ()=> currentRole==='admin';
 
-async function loadMyRole(uid){
-  const { data, error } = await supabaseClient.from('perfis').select('papel').eq('id', uid).maybeSingle();
+// Acesso por hotel: lista de códigos que a pessoa pode ver. null = todos os hotéis.
+// Administradores sempre veem tudo. A regra de verdade está no banco (RLS); aqui só
+// ajustamos listas, filtros e painéis para não mostrar hotéis que a pessoa não acessa.
+let currentUnits = null;
+const isRestricted = ()=> currentRole!=='admin' && Array.isArray(currentUnits) && currentUnits.length>0;
+const visibleUnits = ()=> isRestricted() ? UNITS.filter(u=> currentUnits.includes(u.code)) : UNITS;
+// Resumo da restrição de uma linha de perfis (para a tela Usuários).
+const unitsSummary = p => (p.papel==='admin' || !p.unidades || !p.unidades.length) ? 'Todos os hotéis' : p.unidades.map(unitLabel).join(', ');
+
+// Carrega perfil e hotéis liberados. Devolve {role, units}.
+async function loadMyAccess(uid){
+  let { data, error } = await supabaseClient.from('perfis').select('papel,unidades').eq('id', uid).maybeSingle();
+  if(error && /unidades/i.test(error.message||'')){
+    // coluna "unidades" ainda não existe (schema.sql atualizado não foi rodado): só o perfil
+    ({ data, error } = await supabaseClient.from('perfis').select('papel').eq('id', uid).maybeSingle());
+  }
   if(error){
     // Tabela "perfis" ainda não existe (schema.sql atualizado não foi rodado):
     // o banco ainda aceita tudo, então mantém o comportamento antigo.
     const missing = error.code==='42P01' || error.code==='PGRST205' || /perfis/i.test(error.message||'');
-    if(missing) return 'admin';
+    if(missing) return {role:'admin', units:null};
     console.error(error);
-    return 'leitor';
+    return {role:'leitor', units:null};
   }
-  return (data && data.papel) || 'leitor';
+  return {role:(data && data.papel) || 'leitor', units:(data && data.unidades && data.unidades.length) ? data.unidades : null};
 }
 
 // Traduz os erros de permissão do banco para uma frase clara.
@@ -534,6 +548,7 @@ function renderSidebar(){
   const userChip = document.getElementById('syncStatus');
   userChip.innerHTML = '<span class="dot"></span><span class="user-email" title="'+esc(currentUser?currentUser.email:'')+'">'+esc(currentUser?currentUser.email:'')+'</span>'+
     '<span class="role-badge" title="Seu perfil de acesso">'+esc(ROLE_LABEL[currentRole]||currentRole)+'</span>'+
+    (isRestricted() ? '<span class="role-badge" title="Hotéis que você pode acessar">'+esc(visibleUnits().map(u=>u.label).join(' · '))+'</span>' : '')+
     '<button class="icon-btn" id="logoutBtn" title="Sair"><span class="icon">'+ic('logout')+'</span></button>';
   const lb = document.getElementById('logoutBtn');
   if(lb) lb.addEventListener('click', async ()=>{ await supabaseClient.auth.signOut(); });
@@ -553,8 +568,15 @@ function switchModule(key){
   else if(key === 'usuarios'){ renderUsuarios(); }
   else if(key === 'atividades'){ renderAtividades(); }
   else if(key === 'lixeira'){ renderLixeira(); }
+  else if(key === 'impressoras' && isRestricted()){ renderSemAcessoHotel('Impressoras', 'O módulo de impressoras (contrato Skyink) trabalha com os totais de todos os hotéis juntos, por isso fica disponível só para quem acessa todos os hotéis.'); }
   else if(key === 'impressoras' && typeof impOpen === 'function'){ impOpen(); }
   else { subscribeModule(key); }
+}
+
+// Tabelas que não são separadas por hotel: quem tem acesso restrito a hotéis não as enxerga.
+const SEM_HOTEL = new Set(['estoque']);
+function renderSemAcessoHotel(titulo, texto){
+  document.getElementById('content').innerHTML = '<div class="table-wrap"><div class="table-empty"><span class="icon">'+ic('alert')+'</span><b>'+esc(titulo)+' indisponível para o seu acesso</b>'+esc(texto)+'</div></div>';
 }
 
 function subscribeModule(key){
@@ -599,14 +621,15 @@ function renderTopbar(){
     return;
   }
   if(!mod){ ctrls.innerHTML=''; return; }
+  if(isRestricted() && mod.collection==='impressoras'){ ctrls.innerHTML=''; return; }
   // Impressoras: as abas de análise têm seus próprios filtros dentro da tela.
   if(mod.collection==='impressoras' && typeof impTopbarHidden==='function' && impTopbarHidden()){ ctrls.innerHTML=''; return; }
 
   let html = '';
   if(mod.unitField){
     html += '<select id="unidadeFilterSel" class="field-select">';
-    html += '<option value="">Todas as unidades</option>';
-    UNITS.forEach(u=> html += '<option value="'+u.code+'" '+(state.unidadeFilter===u.code?'selected':'')+'>'+esc(u.label)+'</option>');
+    html += '<option value="">'+(isRestricted() ? 'Todos os meus hotéis' : 'Todas as unidades')+'</option>';
+    visibleUnits().forEach(u=> html += '<option value="'+u.code+'" '+(state.unidadeFilter===u.code?'selected':'')+'>'+esc(u.label)+'</option>');
     html += '</select>';
   }
   if(mod.collection==='depreciacao'){
@@ -620,7 +643,7 @@ function renderTopbar(){
             '<select id="usuarioFilterSel" class="field-select" title="Filtrar por usuário"></select>';
   }
   html += '<div class="search-box"><span class="icon">'+ic('search')+'</span><input id="searchInput" type="text" placeholder="Buscar…" value="'+esc(state.search)+'"/></div>';
-  if(canWrite()){
+  if(canWrite() && !(isRestricted() && SEM_HOTEL.has(mod.collection))){
     html += '<button class="btn btn-primary" id="btnNew"><span class="icon">'+ic('plus')+'</span>Novo</button>';
   }
   ctrls.innerHTML = html;
@@ -780,7 +803,7 @@ function renderTelevisoresPanel(){
   const sim = v=> String(v||'').trim().toLowerCase()==='sim';
   const by = {};
   state.rows.forEach(r=>{ const k = r.unidade || '—'; (by[k] = by[k] || []).push(r); });
-  const codes = UNITS.map(u=>u.code).concat(Object.keys(by).filter(k=>!UNITS.some(u=>u.code===k)));
+  const codes = visibleUnits().map(u=>u.code).concat(Object.keys(by).filter(k=>!UNITS.some(u=>u.code===k)));
   const tot = {n:0, lg:0, sam:0, tcl:0, out:0, smart:0, box:0};
   const body = codes.map(c=>{
     const l = by[c] || [];
@@ -826,7 +849,7 @@ function renderMaquinasPanel(){
   const st = r=> String(r.status||'').trim().toLowerCase();
   const by = {};
   state.rows.forEach(r=>{ const k = r.unidade || '—'; (by[k] = by[k] || []).push(r); });
-  const codes = UNITS.map(u=>u.code).concat(Object.keys(by).filter(k=>!UNITS.some(u=>u.code===k)));
+  const codes = visibleUnits().map(u=>u.code).concat(Object.keys(by).filter(k=>!UNITS.some(u=>u.code===k)));
   const tot = {n:0, dt:0, nb:0, aio:0, mon:0, out:0, uso:0, est:0, man:0};
   const z = v=> v ? v : '<span class="empty-note" style="padding:0">—</span>';
   const body = codes.map(c=>{
@@ -906,7 +929,7 @@ function renderModuleTable(key){
   html += '<div class="table-wrap">';
   if(rows.length === 0){
     html += '<div class="table-empty"><span class="icon">'+ic(mod.icon)+'</span><b>Nenhum registro encontrado</b>'+
-      (state.search||state.unidadeFilter||state.itemFilter||state.deptoFilter||state.usuarioFilter ? 'Ajuste os filtros ou a busca.' : (canWrite() ? 'Clique em "Novo" para cadastrar o primeiro registro.' : 'Ainda não há registros neste módulo.'))+'</div>';
+      (isRestricted() && SEM_HOTEL.has(mod.collection) ? 'Este módulo não é separado por hotel e fica disponível só para quem acessa todos os hotéis.' : state.search||state.unidadeFilter||state.itemFilter||state.deptoFilter||state.usuarioFilter ? 'Ajuste os filtros ou a busca.' : (canWrite() ? 'Clique em "Novo" para cadastrar o primeiro registro.' : 'Ainda não há registros neste módulo.'))+'</div>';
   } else {
     html += '<div class="result-count">'+rows.length+' registro'+(rows.length===1?'':'s')+'</div>';
     html += '<div class="table-scroll"><table><thead><tr>';
@@ -971,8 +994,10 @@ function openForm(key, existing){
       fieldsHtml += '</select>';
     } else if(f.type==='unidade'){
       fieldsHtml += '<select id="f_'+f.key+'" name="'+f.key+'">';
+      // com acesso a um único hotel, o cadastro novo já vem com ele escolhido
+      const uVal = (!val && visibleUnits().length===1 && isRestricted()) ? visibleUnits()[0].code : val;
       fieldsHtml += '<option value="">Selecione…</option>';
-      UNITS.forEach(u=> fieldsHtml += '<option value="'+u.code+'" '+(val===u.code?'selected':'')+'>'+esc(u.label)+'</option>');
+      visibleUnits().forEach(u=> fieldsHtml += '<option value="'+u.code+'" '+(uVal===u.code?'selected':'')+'>'+esc(u.label)+'</option>');
       fieldsHtml += '</select>';
     } else if(f.type==='textarea'){
       fieldsHtml += '<textarea id="f_'+f.key+'" name="'+f.key+'">'+esc(val)+'</textarea>';
@@ -1124,10 +1149,10 @@ function renderDashboard(){
     ).join('');
 
     const byUnit = {};
-    UNITS.forEach(u=> byUnit[u.code]=0);
+    visibleUnits().forEach(u=> byUnit[u.code]=0);
     inv.forEach(r=>{ byUnit[r.unidade]=(byUnit[r.unidade]||0)+1; });
     const maxCount = Math.max(1, ...Object.values(byUnit));
-    const barsHtml = UNITS.map(u=>{
+    const barsHtml = visibleUnits().map(u=>{
       const c = byUnit[u.code]||0;
       const pct = Math.round((c/maxCount)*100);
       return '<div class="bar-row"><div class="bl">'+esc(u.label)+'</div><div class="bar-track"><div class="bar-fill" style="width:'+pct+'%"></div></div><div class="bv mono">'+c+'</div></div>';
@@ -1189,7 +1214,7 @@ async function renderInventarioDashboard(){
   /* ---- Máquinas ---- */
   const emUso = maq.filter(r=>st(r)==='em uso').length, estoque = maq.filter(r=>st(r)==='em estoque').length;
   const manut = maq.filter(r=>st(r).startsWith('manuten')).length, baixados = maq.filter(r=>st(r)==='baixado').length;
-  const porHotelM = UNITS.map(u=>({label:u.label, v:maq.filter(r=>r.unidade===u.code).length}));
+  const porHotelM = visibleUnits().map(u=>({label:u.label, v:maq.filter(r=>r.unidade===u.code).length}));
   const semHotel = maq.filter(r=> !UNITS.some(u=>u.code===r.unidade)).length;
   if(semHotel) porHotelM.push({label:'(sem hotel)', v:semHotel});
   const aten = [
@@ -1221,13 +1246,13 @@ async function renderInventarioDashboard(){
   if(falhaTv){
     html += '<div class="panel"><div class="auth-error" style="margin:0">Não foi possível carregar os televisores. Rode o <code>schema.sql</code> atualizado no SQL Editor do Supabase e recarregue.</div></div>';
   } else {
-    const porHotelT = UNITS.map(u=>({label:u.label, v:tv.filter(r=>r.unidade===u.code).length}));
+    const porHotelT = visibleUnits().map(u=>({label:u.label, v:tv.filter(r=>r.unidade===u.code).length}));
     const levantados = porHotelT.filter(x=>x.v>0).length;
     const marca = r=>{ const m = String(r.marca||'').trim().toUpperCase(); return ['LG','SAMSUNG','TCL'].includes(m) ? m : (m ? 'OUTRAS' : ''); };
     const recursos = [['Smart TV','smart_tv'],['Aplicativo','aplicativo'],['Smart View','smart_view'],['Com box','box']].map(x=>({label:x[0], v:tv.filter(r=>sim(r[x[1]])).length, of:tv.length}));
     html += '<div class="kpi-grid">'+
         invKpi('televisores', tv.length, 'Televisores levantados', '')+
-        invKpi('check', levantados+' de '+UNITS.length, 'Hotéis levantados', (UNITS.length-levantados)+' pendente'+(UNITS.length-levantados===1?'':'s'))+
+        invKpi('check', levantados+' de '+visibleUnits().length, 'Hotéis levantados', (visibleUnits().length-levantados)+' pendente'+(visibleUnits().length-levantados===1?'':'s'))+
         invKpi('inventario', recursos[0].v, 'Com Smart TV', tv.length ? Math.round(recursos[0].v/tv.length*100)+'% das TVs' : '')+
         invKpi('estoque', recursos[3].v, 'Com box', '')+
       '</div>'+
@@ -1243,34 +1268,82 @@ async function renderInventarioDashboard(){
 }
 
 /* -------------------------- Administração: usuários -------------------------- */
+/* Seletor "Acesso por hotel" (usado ao editar usuário e ao convidar).
+   Devolve o HTML; bindHotelPicker liga os eventos; readHotelPicker devolve a lista. */
+const ROLE_TONE = {admin:'ok', editor:'warn', leitor:'neutral'};
+function hotelPickerHtml(selected, role){
+  const sel = Array.isArray(selected) ? selected : [];
+  const restrito = sel.length > 0;
+  return '<div class="form-field full" id="hpWrap"><label>Acesso por hotel</label>'+
+    '<label class="check-filter"><input type="radio" name="hpModo" value="todos" '+(restrito?'':'checked')+'/> Todos os hotéis</label>'+
+    '<label class="check-filter"><input type="radio" name="hpModo" value="sel" '+(restrito?'checked':'')+'/> Somente os hotéis selecionados</label>'+
+    '<div class="hotel-pick" id="hpList">'+
+      UNITS.map(u=>'<label class="check-filter"><input type="checkbox" class="hp-chk" value="'+u.code+'" '+(sel.includes(u.code)?'checked':'')+'/> '+esc(u.label)+'</label>').join('')+
+    '</div>'+
+    '<p class="perm-hint" id="hpHint"></p></div>';
+}
+function bindHotelPicker(roleSelect){
+  const wrap = document.getElementById('hpWrap');
+  const refresh = ()=>{
+    const admin = roleSelect && roleSelect.value==='admin';
+    const modo = wrap.querySelector('input[name="hpModo"]:checked').value;
+    wrap.querySelectorAll('input[name="hpModo"]').forEach(r=> r.disabled = admin);
+    wrap.querySelectorAll('.hp-chk').forEach(c=> c.disabled = admin || modo!=='sel');
+    document.getElementById('hpList').style.opacity = (admin || modo!=='sel') ? '.45' : '1';
+    document.getElementById('hpHint').textContent = admin
+      ? 'Administradores sempre acessam todos os hotéis.'
+      : (modo==='sel' ? 'A pessoa só vê e só cadastra registros dos hotéis marcados. O estoque central e o módulo de impressoras (contrato) ficam ocultos para ela.' : 'Sem restrição: a pessoa vê todos os hotéis.');
+  };
+  wrap.querySelectorAll('input[name="hpModo"]').forEach(r=> r.addEventListener('change', refresh));
+  if(roleSelect) roleSelect.addEventListener('change', refresh);
+  refresh();
+}
+// null = todos os hotéis · array = só esses · false = escolheu "selecionados" e não marcou nenhum
+function readHotelPicker(roleSelect){
+  if(roleSelect && roleSelect.value==='admin') return null;
+  const wrap = document.getElementById('hpWrap');
+  if(wrap.querySelector('input[name="hpModo"]:checked').value!=='sel') return null;
+  const list = Array.from(wrap.querySelectorAll('.hp-chk:checked')).map(c=>c.value);
+  return list.length ? list : false;
+}
+
 async function renderUsuarios(){
   if(!isAdmin()) return;
   const content = document.getElementById('content');
   content.innerHTML = '<div class="table-wrap"><div class="table-empty">Carregando…</div></div>';
-  const { data, error } = await supabaseClient.from('perfis').select('*').order('created_at', {ascending:true});
+  let { data, error } = await supabaseClient.from('perfis').select('*').order('created_at', {ascending:true});
   if(state.moduleKey!=='usuarios') return;
   if(error){
     content.innerHTML = '<div class="table-wrap"><div class="table-empty"><b>Não foi possível carregar os usuários</b>'+esc(error.message)+'</div></div>';
     return;
   }
+  // sem a coluna "unidades" o schema.sql atualizado ainda não foi rodado
+  const semColuna = (data||[]).length>0 && !('unidades' in data[0]);
   let html = '<div class="panel perm-legend"><h2>O que cada perfil pode fazer</h2>'+
-    '<div class="panel-sub">Quem é convidado entra como Leitor até um administrador mudar o perfil aqui.</div>'+
+    '<div class="panel-sub">Quem é convidado entra como Leitor até um administrador mudar o perfil aqui. Em Editar, também dá para limitar a pessoa a um ou mais hotéis.</div>'+
     '<div class="perm-grid">'+
-      '<div><span class="badge ok">Administrador</span><p>Tudo: cadastra, edita, exclui, restaura itens da Lixeira e gerencia usuários.</p></div>'+
+      '<div><span class="badge ok">Administrador</span><p>Tudo: cadastra, edita, exclui, restaura itens da Lixeira e gerencia usuários. Sempre vê todos os hotéis.</p></div>'+
       '<div><span class="badge warn">Editor</span><p>Consulta, cadastra e edita. Não consegue excluir.</p></div>'+
       '<div><span class="badge neutral">Leitor</span><p>Somente consulta.</p></div>'+
     '</div></div>';
-  html += '<div class="table-wrap"><div class="table-scroll"><table><thead><tr><th>E-mail</th><th>Perfil</th><th>Desde</th><th></th></tr></thead><tbody>';
+  if(semColuna){
+    html += '<div class="auth-error" style="margin:0 0 14px">Para limitar usuários por hotel, rode o <code>schema.sql</code> atualizado no SQL Editor do Supabase e recarregue esta tela.</div>';
+  }
+  html += '<div class="table-wrap"><div class="table-scroll"><table><thead><tr><th>E-mail</th><th>Perfil</th><th>Hotéis que pode ver</th><th>Desde</th><th></th></tr></thead><tbody>';
   (data||[]).forEach(p=>{
     const self = currentUser && p.id===currentUser.id;
-    html += '<tr><td>'+esc(p.email||'—')+(self?' <span class="badge neutral">você</span>':'')+'</td><td>'+
-      '<select class="role-sel field-select" data-id="'+p.id+'" '+(self?'disabled title="Você não pode alterar o próprio perfil"':'')+'>'+
-      ['admin','editor','leitor'].map(r=>'<option value="'+r+'" '+(p.papel===r?'selected':'')+'>'+ROLE_LABEL[r]+'</option>').join('')+
-      '</select></td><td class="cell-mono">'+fmtDate(p.created_at)+'</td>'+
-      '<td><div class="cell-actions">'+(self?'':'<button class="btn btn-sm reset-btn" data-email="'+esc(p.email||'')+'" title="Envia um e-mail para a pessoa criar uma nova senha">Enviar link de senha</button>')+'</div></td></tr>';
+    const restrito = p.papel!=='admin' && p.unidades && p.unidades.length;
+    html += '<tr><td>'+esc(p.email||'—')+(self?' <span class="badge neutral">você</span>':'')+'</td>'+
+      '<td><span class="badge '+(ROLE_TONE[p.papel]||'neutral')+'">'+esc(ROLE_LABEL[p.papel]||p.papel)+'</span></td>'+
+      '<td>'+(restrito ? '<span class="badge warn" title="Acesso limitado">Limitado</span> '+esc(unitsSummary(p)) : '<span class="empty-note" style="padding:0">'+esc(unitsSummary(p))+'</span>')+'</td>'+
+      '<td class="cell-mono">'+fmtDate(p.created_at)+'</td>'+
+      '<td><div class="cell-actions">'+(self ? '' :
+        '<button class="btn btn-sm edit-user-btn" data-id="'+p.id+'" title="Alterar perfil e hotéis liberados">Editar</button>'+
+        '<button class="btn btn-sm reset-btn" data-email="'+esc(p.email||'')+'" title="Envia um e-mail para a pessoa criar uma nova senha">Enviar link de senha</button>')+'</div></td></tr>';
   });
   html += '</tbody></table></div></div>';
   content.innerHTML = html;
+  const porId = {}; (data||[]).forEach(p=> porId[p.id] = p);
   content.querySelectorAll('.reset-btn').forEach(btn=> btn.addEventListener('click', async ()=>{
     btn.disabled = true;
     const { error: err } = await supabaseClient.auth.resetPasswordForEmail(btn.dataset.email, { redirectTo: window.location.href.split('#')[0] });
@@ -1278,15 +1351,47 @@ async function renderUsuarios(){
     if(err){ toast('Não foi possível enviar: '+err.message, true); return; }
     toast('Link de senha enviado para '+btn.dataset.email+'.');
   }));
-  content.querySelectorAll('.role-sel').forEach(sel=> sel.addEventListener('change', async ()=>{
-    const { data: upd, error: err } = await supabaseClient.from('perfis').update({papel: sel.value}).eq('id', sel.dataset.id).select('id');
-    if(err || !upd || !upd.length){
-      toast('Não foi possível alterar o perfil.'+(err?' ('+err.message+')':''), true);
-      renderUsuarios();
+  content.querySelectorAll('.edit-user-btn').forEach(btn=> btn.addEventListener('click', ()=> openEditUsuario(porId[btn.dataset.id], semColuna)));
+}
+
+function openEditUsuario(p, semColuna){
+  if(!isAdmin() || !p) return;
+  const root = document.getElementById('modalRoot');
+  root.innerHTML = '<div class="modal-overlay" id="euOverlay"><div class="modal small">'+
+    '<div class="modal-head"><h2>Editar usuário</h2><button class="icon-btn" id="euClose"><span class="icon">'+ic('close')+'</span></button></div>'+
+    '<div class="modal-body"><div class="form-grid" style="grid-template-columns:1fr;">'+
+      '<div class="form-field"><label>E-mail</label><input type="text" value="'+esc(p.email||'')+'" disabled/></div>'+
+      '<div class="form-field"><label for="euPapel">Perfil</label><select id="euPapel">'+
+        ['leitor','editor','admin'].map(r=>'<option value="'+r+'" '+(p.papel===r?'selected':'')+'>'+ROLE_LABEL[r]+'</option>').join('')+
+      '</select></div>'+
+      hotelPickerHtml(p.unidades, null)+
+    '</div></div>'+
+    '<div class="modal-foot"><button class="btn" id="euCancel">Cancelar</button>'+
+    '<button class="btn btn-primary" id="euSave"><span class="icon">'+ic('check')+'</span>Salvar</button></div>'+
+    '</div></div>';
+  const close = ()=>{ root.innerHTML=''; };
+  const papelSel = document.getElementById('euPapel');
+  bindHotelPicker(papelSel);
+  document.getElementById('euClose').addEventListener('click', close);
+  document.getElementById('euCancel').addEventListener('click', close);
+  document.getElementById('euOverlay').addEventListener('click', e=>{ if(e.target.id==='euOverlay') close(); });
+  document.getElementById('euSave').addEventListener('click', async ()=>{
+    const unidades = readHotelPicker(papelSel);
+    if(unidades===false){ toast('Marque pelo menos um hotel ou escolha "Todos os hotéis".', true); return; }
+    const upd = { papel: papelSel.value };
+    if(!semColuna) upd.unidades = unidades;        // null = todos os hotéis
+    const btn = document.getElementById('euSave');
+    btn.disabled = true;
+    const { data, error } = await supabaseClient.from('perfis').update(upd).eq('id', p.id).select('id');
+    btn.disabled = false;
+    if(error || !data || !data.length){
+      toast('Não foi possível salvar.'+(error?' ('+error.message+')':''), true);
       return;
     }
-    toast('Perfil atualizado.');
-  }));
+    close();
+    toast('Usuário atualizado. A pessoa vê a mudança ao recarregar o sistema.');
+    renderUsuarios();
+  });
 }
 
 function openConviteForm(){
@@ -1299,12 +1404,15 @@ function openConviteForm(){
       '<div class="form-field"><label for="convitePapel">Perfil</label><select id="convitePapel">'+
         ['leitor','editor','admin'].map(r=>'<option value="'+r+'">'+ROLE_LABEL[r]+'</option>').join('')+
       '</select></div>'+
+      hotelPickerHtml(null, null)+
       '<p class="perm-hint">A pessoa recebe um e-mail com um link para criar a própria senha. Leitor: só consulta · Editor: consulta, cadastra e edita · Administrador: tudo.</p>'+
     '</div></div>'+
     '<div class="modal-foot"><button class="btn" id="conviteCancel">Cancelar</button>'+
     '<button class="btn btn-primary" id="conviteSend"><span class="icon">'+ic('check')+'</span>Enviar convite</button></div>'+
     '</div></div>';
   const close = ()=>{ root.innerHTML=''; };
+  const papelSel = document.getElementById('convitePapel');
+  bindHotelPicker(papelSel);
   document.getElementById('conviteClose').addEventListener('click', close);
   document.getElementById('conviteCancel').addEventListener('click', close);
   document.getElementById('conviteOverlay').addEventListener('click', e=>{ if(e.target.id==='conviteOverlay') close(); });
@@ -1312,8 +1420,10 @@ function openConviteForm(){
 
   document.getElementById('conviteSend').addEventListener('click', async ()=>{
     const email = document.getElementById('conviteEmail').value.trim();
-    const papel = document.getElementById('convitePapel').value;
+    const papel = papelSel.value;
+    const unidades = readHotelPicker(papelSel);
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ toast('Digite um e-mail válido.', true); return; }
+    if(unidades===false){ toast('Marque pelo menos um hotel ou escolha "Todos os hotéis".', true); return; }
     const btn = document.getElementById('conviteSend');
     btn.disabled = true;
     const { error } = await supabaseClient.functions.invoke('convidar-usuario', {
@@ -1332,8 +1442,16 @@ function openConviteForm(){
       btn.disabled = false;
       return;
     }
+    // O convite já criou o perfil da pessoa (gatilho do banco). Agora limita os hotéis.
+    let avisoHoteis = '';
+    if(unidades){
+      const { data: upd, error: errU } = await supabaseClient.from('perfis').update({unidades}).eq('email', email.toLowerCase()).select('id');
+      if(errU || !upd || !upd.length){
+        avisoHoteis = ' Atenção: não consegui limitar os hotéis (rode o schema.sql atualizado). Use Editar na lista de usuários para definir.';
+      }
+    }
     close();
-    toast('Convite enviado para '+email+'.');
+    toast('Convite enviado para '+email+'.'+avisoHoteis, !!avisoHoteis);
     if(state.moduleKey==='usuarios') renderUsuarios();
   });
 }
@@ -1547,7 +1665,8 @@ async function startApp(user){
   if(appStartedFor === user.id){ currentUser = user; return; }
   appStartedFor = user.id;
   currentUser = user;
-  currentRole = await loadMyRole(user.id);
+  const acesso = await loadMyAccess(user.id);
+  currentRole = acesso.role; currentUnits = acesso.units;
   state.moduleKey = 'dashboard';
   showScreen('app');
   renderSidebar();
@@ -1561,6 +1680,7 @@ function resetSession(){
   appStartedFor = null;
   currentUser = null;
   currentRole = 'leitor';
+  currentUnits = null;
   if(typeof state.unsub === 'function'){ state.unsub(); state.unsub = null; }
 }
 
